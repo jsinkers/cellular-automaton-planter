@@ -23,7 +23,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 import numpy as np
-from manifold3d import Manifold
+from manifold3d import Manifold, OpType
 
 
 @dataclass
@@ -41,6 +41,8 @@ class Params:
     # Pattern
     cell_size: float = 4.0  # target cell size; adjusted so a whole number of cells wraps the circumference
     web: float = 0.8  # minimum width of material between holes (aim for >= 2 extrusion widths)
+    groove: float = 1.0  # width of the V-groove marking the boundary between adjacent solid cells (0 = none)
+    groove_depth: float = 0.5  # depth of that groove (width/2 gives 45 degree sides, which print cleanly)
 
     # Sleeve (black)
     wall: float = 2.0  # sleeve wall thickness
@@ -97,6 +99,41 @@ def wedge(r0: float, r1: float, a0: float, a1: float, z0: float, z1: float) -> M
     return Manifold.hull_points(pts)
 
 
+def v_groove_vertical(r: float, a: float, half: float, depth: float, z0: float, z1: float) -> Manifold:
+    """V-groove cut into the outer surface at radius r along angle a, from z0 to z1."""
+    eps = 0.5
+    ha = half / r
+    hb = (half + eps * half / depth) / r  # widen the V past the surface so it cuts cleanly
+    pts = [(rr * math.cos(aa), rr * math.sin(aa), z)
+           for rr, aa in ((r - depth, a), (r + eps, a - hb), (r + eps, a + hb))
+           for z in (z0, z1)]
+    return Manifold.hull_points(pts)
+
+
+def v_groove_horizontal(r: float, z: float, half: float, depth: float, a0: float, a1: float) -> Manifold:
+    """V-groove cut into the outer surface at height z, from angle a0 to a1."""
+    eps = 0.5
+    hb = half + eps * half / depth
+    pts = [(rr * math.cos(aa), rr * math.sin(aa), zz)
+           for rr, zz in ((r - depth, z), (r + eps, z - hb), (r + eps, z + hb))
+           for aa in (a0, a1)]
+    return Manifold.hull_points(pts)
+
+
+def groove_segments(solid: np.ndarray):
+    """Cell boundaries where both sides are solid.
+
+    Returns (vertical, horizontal): vertical as (row, col) for the boundary on the left of
+    cell (row, col); horizontal as (row, col) for the boundary below cell (row, col), where
+    row == rows means the top edge. Outside the pattern (the solid bands) counts as solid.
+    """
+    rows, cells = solid.shape
+    vertical = np.argwhere(solid & np.roll(solid, 1, axis=1))
+    padded = np.vstack([np.ones((1, cells), bool), solid, np.ones((1, cells), bool)])
+    horizontal = np.argwhere(padded[1:] & padded[:-1])
+    return vertical, horizontal
+
+
 def layout(p: Params):
     """Work out the cell grid so cells are square at the outer surface."""
     r_out = p.diameter / 2
@@ -138,9 +175,23 @@ def build_sleeve(p: Params, grid: np.ndarray, cell_h: float, pattern_z0: float) 
         z0 = pattern_z0 + row * cell_h + inset_z
         z1 = pattern_z0 + (row + 1) * cell_h - inset_z
         holes.append(wedge(r_in - eps, r_out + eps, a0, a1, z0, z1))
-    if holes:
-        # holes never touch each other, so compose (no boolean) then a single difference
-        body -= Manifold.compose(holes)
+    cutters = [Manifold.compose(holes)] if holes else []  # holes never touch, so compose is safe
+
+    if p.groove > 0:
+        if p.groove_depth >= p.wall:
+            raise ValueError("groove is deeper than the wall")
+        half = p.groove / 2
+        vertical, horizontal = groove_segments(grid != p.hole_state)
+        for row, col in vertical:
+            z0 = pattern_z0 + row * cell_h
+            cutters.append(v_groove_vertical(r_out, col * dtheta, half, p.groove_depth, z0, z0 + cell_h))
+        for row, col in horizontal:
+            z = pattern_z0 + row * cell_h
+            cutters.append(v_groove_horizontal(r_out, z, half, p.groove_depth, col * dtheta, (col + 1) * dtheta))
+
+    if cutters:
+        # grooves overlap each other where they cross, so let manifold resolve them in one batch
+        body = Manifold.batch_boolean([body, *cutters], OpType.Subtract)
     return body
 
 
@@ -181,7 +232,24 @@ def save_preview(grid: np.ndarray, p: Params, path: Path) -> None:
     except ImportError:
         print("matplotlib not installed; skipping preview")
         return
-    img = (grid == p.hole_state)[::-1]  # bottom row at the bottom
+    px = 12  # pixels per cell
+    rows, cells = grid.shape
+    solid = grid != p.hole_state
+    hole = np.kron(~solid, np.ones((px, px), bool))
+    img = np.where(hole, 1.0, 0.0)
+    # draw the hole insets and grooves roughly to scale
+    w = max(1, round(px * p.web / 2 / (p.diameter * math.pi / cells)))
+    cell_mask = np.zeros((px, px), bool)
+    cell_mask[:w, :] = cell_mask[-w:, :] = cell_mask[:, :w] = cell_mask[:, -w:] = True
+    img[hole & np.tile(cell_mask, (rows, cells))] = 0.0
+    if p.groove > 0:
+        vertical, horizontal = groove_segments(solid)
+        for row, col in vertical:
+            img[row * px:(row + 1) * px, col * px] = 0.6
+        for row, col in horizontal:
+            r = min(row * px, rows * px - 1)
+            img[r, col * px:(col + 1) * px] = 0.6
+    img = img[::-1]  # bottom row at the bottom
     fig, ax = plt.subplots(figsize=(12, 12 * img.shape[0] / img.shape[1] + 0.6))
     ax.imshow(img, cmap="gray", vmin=0, vmax=1, interpolation="nearest")
     ax.set_title(f"Rule {p.rule}, seed {p.seed}, {grid.shape[1]} x {grid.shape[0]} cells (unrolled sleeve)")

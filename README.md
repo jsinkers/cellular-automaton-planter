@@ -64,6 +64,7 @@ Run `python planter.py --help` to see all parameters (size, cell size, web width
 Tips:
 - `--cell-size` trades detail for printability; smaller cells give more generations (more pattern
   development) but need a thinner `--web`. Keep `--web` at 2 or more extrusion widths.
+- `--groove` / `--groove-depth` set the V-groove that separates adjacent solid cells (`--groove 0` turns it off).
 - `--hole-state 1` inverts the pattern (white cells on black instead of black on white).
 - Print the sleeve upright; the top edge of each hole is a short bridge.
 - Suggested rules: 30, 45, 54, 60, 62, 73, 90, 94, 102, 105, 106, 110, 122, 126, 150, 158, 182.
