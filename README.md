@@ -38,17 +38,37 @@ In different rules we can find:
 - oscillations
 - steady states
 
-## Prerequisites to use the parametric model
+## Design
 
-- FreeCAD
-- Install the Curves Workbench using the Addon manager
+The planter is printed as two single-colour parts, so no filament changes are needed:
+
+- **Sleeve** (e.g. black): a tube with a floor. Each ring of cells is one generation of the automaton.
+  Cells in the `hole_state` are cut through the wall.
+- **Liner** (e.g. white): a plain cup that sits loosely inside the sleeve and shows through the holes.
+
+Each hole is inset from its cell by half the `web` width. The material that is left is always one
+connected lattice, whatever the rule: there are no corner-only joins and no loose islands.
 
 ## Generating a model
 
-- The script is written in Python to run in FreeCAD. Note that it takes ~ 1 hr to run at the current settings
-- Adjust parameters at the top of the script. You will have to modify the export path for it to export correctly.
-- Use the `Macro -> Macros` dialog to point to the script and then execute it 
+Requires Python 3 with `numpy` and `manifold3d` (`matplotlib` is optional, for the pattern preview):
 
-## Deprecated OpenSCAD script
+```
+pip install -r requirements.txt
+python planter.py --rule 30 --seed 0
+```
 
-- I've also included an OpenSCAD script and python code to generate the CA but 
+This writes `out/sleeve-*.stl`, `out/liner-*.stl` and `out/pattern-*.png` in a couple of seconds.
+Run `python planter.py --help` to see all parameters (size, cell size, web width, clearance, etc.).
+
+Tips:
+- `--cell-size` trades detail for printability; smaller cells give more generations (more pattern
+  development) but need a thinner `--web`. Keep `--web` at 2 or more extrusion widths.
+- `--hole-state 1` inverts the pattern (white cells on black instead of black on white).
+- Print the sleeve upright; the top edge of each hole is a short bridge.
+- Suggested rules: 30, 45, 54, 60, 62, 73, 90, 94, 102, 105, 106, 110, 122, 126, 150, 158, 182.
+
+## Legacy FreeCAD macro
+
+`ca-planter.FCMacro` is the original single-part version (raised cells on a solid pot). It needs
+FreeCAD with the Curves Workbench and takes ~1 hr to run.
