@@ -40,8 +40,9 @@ class Params:
 
     # Pattern
     cell_size: float = 4.0  # target cell size; adjusted so a whole number of cells wraps the circumference
-    web: float = 0.8  # minimum width of material between holes (aim for >= 2 extrusion widths)
-    groove: float = 1.0  # width of the V-groove marking the boundary between adjacent solid cells (0 = none)
+    web: float = 1.0  # minimum width of material between holes (aim for >= 2 extrusion widths)
+    groove: float = 1.0  # width of the V-groove marking cell boundaries (0 = none); matching web keeps tiles and holes the same size
+    groove_edges: str = "all"  # all = groove every cell edge; solid = only edges between two solid cells
     groove_depth: float = 0.5  # depth of that groove (width/2 gives 45 degree sides, which print cleanly)
 
     # Sleeve (black)
@@ -120,14 +121,18 @@ def v_groove_horizontal(r: float, z: float, half: float, depth: float, a0: float
     return Manifold.hull_points(pts)
 
 
-def groove_segments(solid: np.ndarray):
-    """Cell boundaries where both sides are solid.
+def groove_segments(solid: np.ndarray, edges: str = "all"):
+    """Cell boundaries to groove: every edge ("all"), or only where both sides are solid ("solid").
 
     Returns (vertical, horizontal): vertical as (row, col) for the boundary on the left of
     cell (row, col); horizontal as (row, col) for the boundary below cell (row, col), where
     row == rows means the top edge. Outside the pattern (the solid bands) counts as solid.
     """
     rows, cells = solid.shape
+    if edges == "all":
+        return np.argwhere(np.ones((rows, cells), bool)), np.argwhere(np.ones((rows + 1, cells), bool))
+    if edges != "solid":
+        raise ValueError(f"unknown groove_edges: {edges}")
     vertical = np.argwhere(solid & np.roll(solid, 1, axis=1))
     padded = np.vstack([np.ones((1, cells), bool), solid, np.ones((1, cells), bool)])
     horizontal = np.argwhere(padded[1:] & padded[:-1])
@@ -181,7 +186,7 @@ def build_sleeve(p: Params, grid: np.ndarray, cell_h: float, pattern_z0: float) 
         if p.groove_depth >= p.wall:
             raise ValueError("groove is deeper than the wall")
         half = p.groove / 2
-        vertical, horizontal = groove_segments(grid != p.hole_state)
+        vertical, horizontal = groove_segments(grid != p.hole_state, p.groove_edges)
         for row, col in vertical:
             z0 = pattern_z0 + row * cell_h
             cutters.append(v_groove_vertical(r_out, col * dtheta, half, p.groove_depth, z0, z0 + cell_h))
@@ -243,7 +248,7 @@ def save_preview(grid: np.ndarray, p: Params, path: Path) -> None:
     cell_mask[:w, :] = cell_mask[-w:, :] = cell_mask[:, :w] = cell_mask[:, -w:] = True
     img[hole & np.tile(cell_mask, (rows, cells))] = 0.0
     if p.groove > 0:
-        vertical, horizontal = groove_segments(solid)
+        vertical, horizontal = groove_segments(solid, p.groove_edges)
         for row, col in vertical:
             img[row * px:(row + 1) * px, col * px] = 0.6
         for row, col in horizontal:
